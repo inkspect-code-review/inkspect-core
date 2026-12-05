@@ -1,7 +1,7 @@
 export const knowledgeContentLimit = 64 * 1024;
 export const knowledgeTitleLimit = 200;
 
-export type KnowledgeDocumentSummary = { id: string; title: string; excerpt: string; createdAt: string };
+export type KnowledgeDocumentSummary = { id: string; title: string; excerpt: string; alwaysInclude: boolean; createdAt: string };
 export type KnowledgeDocument = KnowledgeDocumentSummary & { content: string };
 
 export function validateKnowledgeDocument(title: string, content: string) {

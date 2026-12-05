@@ -9,7 +9,7 @@ import type { Repository } from "./github";
 import type { ReportResponse, ReviewJob, ReviewRepository } from "./review-types";
 import { buildOverview, cachedDigest, digestReport, rememberDigest, type OverviewRepositoryJobs, type ReportDigest } from "./review-overview";
 import { storedReviewModels } from "./review-models";
-import { newestReviews, reviewsWithFindingSummaries } from "./review-history";
+import { newestReviews, reviewHistoryCursor, reviewHistoryPageSize, reviewsWithFindingSummaries } from "./review-history";
 import { loadFindings, parseFindingsQuery } from "./findings";
 import { storedReviewRepositories } from "./review-repositories";
 import { findingStatusStore } from "./finding-status-store";
@@ -81,24 +81,47 @@ export async function handleReviews(request: Request, auth: Auth, send = engineR
       return reviewJSON(await findings(repository ? targets.filter(target => target.repositoryId === repository) : targets, parseFindingsQuery(url.searchParams)));
     }
     if (request.method === "GET" && action === "history") {
-      const targets = await historyTargets();
-      const rows: ReviewJob[] = [];
+      const paged = url.searchParams.get("paged") === "1";
+      const before = url.searchParams.get("before");
+      if (paged) {
+        try { reviewHistoryCursor(before); } catch { throw new ReviewError(400, "Invalid review history cursor."); }
+      }
+      const catalog = await historyTargets();
+      const targets = paged && repository ? catalog.filter(target => target.repo.id === repository) : catalog;
+      if (paged && repository && !targets.length) throw new ReviewError(403, "This repository has no saved review access in this workspace.");
+      const path = paged ? "/jobs?" + new URLSearchParams({ paged: "1", ...(before ? { before } : {}) }) : "/jobs";
+      let rows: ReviewJob[] = [];
       let unavailable = 0;
-      // Load compact finding lifecycle summaries from stored records, without
-      // fetching individual reports or contacting GitHub.
       for (let start = 0; start < targets.length; start += 4) {
         const outcomes = await Promise.allSettled(targets.slice(start, start + 4).map(async ({ connection, repo }) => {
-          const result = await send("/jobs", "GET", undefined, connectionClaims(connection, repo.id));
+          const result = await send(path, "GET", undefined, connectionClaims(connection, repo.id));
           await lifecycle.settle(access.organizationId, result);
-          return withFindingSummaries((Array.isArray(result.reviews) ? result.reviews : []).filter((row: ReviewJob) => row.snapshot.repository_id === String(repo.id)), { connection, repo });
+          return (Array.isArray(result.reviews) ? result.reviews : []).filter((row: ReviewJob) => row.snapshot.repository_id === String(repo.id));
         }));
         for (const outcome of outcomes) {
           if (outcome.status === "fulfilled") rows.push(...outcome.value);
           else unavailable++;
         }
+        if (paged) rows = newestReviews(rows).slice(0, reviewHistoryPageSize + 1);
       }
       if (targets.length && unavailable === targets.length) throw new ReviewError(503, "Review history is temporarily unavailable. Please try again.");
-      return reviewJSON({ reviews: newestReviews(rows), unavailable_repositories: unavailable });
+      const hasMore = paged && rows.length > reviewHistoryPageSize;
+      if (paged) rows = rows.slice(0, reviewHistoryPageSize);
+      const grouped = new Map<number, ReviewJob[]>();
+      for (const row of rows) {
+        const id = Number(row.snapshot.repository_id);
+        if (!grouped.has(id)) grouped.set(id, []);
+        grouped.get(id)!.push(row);
+      }
+      const enriched: ReviewJob[] = [];
+      const visibleTargets = targets.filter(target => grouped.has(target.repo.id));
+      for (let start = 0; start < visibleTargets.length; start += 4) {
+        const batch = await Promise.all(visibleTargets.slice(start, start + 4).map(target => withFindingSummaries(grouped.get(target.repo.id)!, target)));
+        for (const list of batch) enriched.push(...list);
+      }
+      const last = rows.at(-1)?.job;
+      return reviewJSON({ reviews: newestReviews(enriched), unavailable_repositories: unavailable,
+        ...(paged ? { nextCursor: hasMore && last ? new Date(last.created_at).toISOString() + "~" + last.id : null } : {}) });
     }
     if (request.method === "GET" && action === "models") {
       const connection = access.connections.find(candidate => (JSON.parse(candidate.repositories) as Repository[]).some(repo => repo.id === repository));
@@ -154,6 +177,13 @@ export async function handleReviews(request: Request, auth: Auth, send = engineR
       }
       return reviewJSON({ ...overview, ...(lifecycleUnavailable ? { findingStatusUnavailable: true } : { findingStatus }), realtime_channel: reviewChannel(access.organizationId) });
     }
+    if (request.method === "GET" && (action === "pull-request" || action === "code")) {
+      const target = activeTargets.find(target => target.repo.id === repository);
+      if (!target) throw new ReviewError(403, "Connect this repository to view it on GitHub.");
+      const id = url.searchParams.get("jobId");
+      if (!id || !/^J-[a-f0-9]{32}$/.test(id)) throw new ReviewError(400, "Invalid review ID.");
+      return reviewJSON(await send(`/jobs/${id}/${action}`, "GET", undefined, connectionClaims(target.connection, repository)));
+    }
     if (request.method === "GET" && ["jobs", "job", "report", "activity"].includes(action)) {
       const jobId = url.searchParams.get("jobId");
       if (jobId && !/^J-[a-f0-9]{32}$/.test(jobId)) throw new ReviewError(400, "Invalid review ID.");
@@ -172,7 +202,7 @@ export async function handleReviews(request: Request, auth: Auth, send = engineR
         if (!Number.isSafeInteger(after) || after < 0 || after > 2003) throw new ReviewError(400, "Invalid activity cursor.");
         return reviewJSON(await send(`/jobs/${jobId}/activity?after=${after}`, "GET", undefined, claims));
       }
-      const result = await send(`/jobs/${jobId}${action === "report" ? "/report" : ""}`, "GET", undefined, claims);
+      const result = await send(`/jobs/${jobId}${action === "report" ? "/report" : action === "job" && url.searchParams.has("history") ? "?history=1" : ""}`, "GET", undefined, claims);
       if (action === "job") return reviewJSON((await withFindingSummaries([result as ReviewJob], target))[0]);
       if (action === "report") {
         try {

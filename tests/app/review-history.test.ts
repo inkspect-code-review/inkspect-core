@@ -38,3 +38,14 @@ test("findings links load an older review outside recent history and keep it sel
   await reviewsWithLinkedJob(loaded, linked, async () => { throw new Error("Already in history"); });
   await assert.rejects(reviewsWithLinkedJob(rows, linked, async () => ({ ...old, snapshot: { ...old.snapshot, repository_id: "18" } })), /could not be loaded/);
 });
+
+test("history cursors accept canonical timestamps and job IDs", async () => {
+  const { reviewHistoryCursor } = await import("../../src/lib/review-history");
+  const id = "J-" + "a".repeat(32);
+  const createdAt = "2026-11-28T00:00:00.123Z";
+  assert.deepEqual(reviewHistoryCursor(createdAt + "~" + id), { id, createdAt });
+  assert.equal(reviewHistoryCursor(null), null);
+  for (const invalid of ["", createdAt, createdAt + "~other", "2026-02-31T00:00:00.000Z~" + id]) {
+    assert.throws(() => reviewHistoryCursor(invalid), /Invalid review history cursor/);
+  }
+});

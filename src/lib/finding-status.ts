@@ -1,6 +1,6 @@
 export type FindingStatus = "open" | "not_detected" | "resolved" | "historical";
 export type FindingStatusInfo = {
-  status: FindingStatus; source: "latest_review" | "verified_fix" | "manual" | "earlier_review";
+  status: FindingStatus; source: "latest_review" | "verified_fix" | "github_thread" | "manual" | "earlier_review";
   reviewId?: string; commit?: string; at?: string;
 };
 export type FindingStatusSummary = { open: number; resolved: number; notDetected: number; historical: number; manualResolved: number; verifiedResolved: number; severities: Record<"critical" | "high" | "medium" | "low", number> };
@@ -26,9 +26,8 @@ const timestamp = (row: FindingReviewRecord) => {
 const aliases: Record<string, keyof FindingStatusSummary["severities"]> = { p0: "critical", p1: "high", p2: "medium", p3: "low", critical: "critical", high: "high", medium: "medium", low: "low" };
 const severity = (value: string) => aliases[value.trim().toLowerCase()] ?? "low";
 
-// Absence in another report is not proof of repair. Only a committed,
-// independently verified fix or an explicit manual resolution means Resolved.
-export function buildFindingLifecycle(records: FindingReviewRecord[], manual: ManualFindingResolution[] = []): FindingLifecycle {
+// A newer review alone cannot establish that an earlier finding was resolved.
+export function buildFindingLifecycle(records: FindingReviewRecord[], manual: ManualFindingResolution[] = [], githubResolved: ReadonlySet<string> = new Set()): FindingLifecycle {
   const reviews = records.filter(row => row.status === "completed" && row.valid && !row.fixOf);
   const byId = new Map(reviews.map(row => [row.id, row]));
   const latest = new Map<string, FindingReviewRecord>();
@@ -71,9 +70,10 @@ export function buildFindingLifecycle(records: FindingReviewRecord[], manual: Ma
       : { status: clean ? "not_detected" : "historical", source: clean ? "latest_review" : "earlier_review", reviewId: current.id, commit: current.head, at: current.createdAt });
     statuses[row.id] = row.findings.map((finding, index) => {
       const override = overrides.get(`${row.id}:${index + 1}`);
-      const info: FindingStatusInfo = override?.findingId === finding.id ? { status: "resolved", source: "manual", at: override.resolvedAt } : { ...automatic };
+      const info: FindingStatusInfo = override?.findingId === finding.id ? { status: "resolved", source: "manual", at: override.resolvedAt }
+        : automatic.source !== "verified_fix" && githubResolved.has(`${prKey(row)}:${row.id}:${finding.id}`) ? { status: "resolved", source: "github_thread" } : { ...automatic };
       if (info.status === "open") { summary.open++; summary.severities[severity(finding.severity)]++; }
-      if (info.status === "resolved") { summary.resolved++; if (info.source === "manual") summary.manualResolved++; else summary.verifiedResolved++; }
+      if (info.status === "resolved") { summary.resolved++; if (info.source === "manual") summary.manualResolved++; else if (info.source === "verified_fix") summary.verifiedResolved++; }
       if (info.status === "not_detected") summary.notDetected++;
       if (info.status === "historical") summary.historical++;
       return info;

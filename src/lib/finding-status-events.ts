@@ -12,5 +12,14 @@ export function subscribeFindingStatusChanges(organizationId: string, refresh: (
   const local = (event: Event) => { if ((event as CustomEvent).detail?.organizationId === organizationId) refresh(); };
   const unsubscribe = subscribeTabRevision(storageKey(organizationId), refresh, window);
   window.addEventListener(eventName, local);
-  return () => { window.removeEventListener(eventName, local); unsubscribe(); };
+  // GitHub updates can arrive while this tab is open or in the background.
+  const refreshVisible = () => { if (document.visibilityState === "visible") refresh(); };
+  const timer = window.setInterval(refreshVisible, 60_000);
+  document.addEventListener("visibilitychange", refreshVisible);
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", refreshVisible);
+    window.removeEventListener(eventName, local);
+    unsubscribe();
+  };
 }

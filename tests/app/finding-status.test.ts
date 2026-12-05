@@ -96,3 +96,14 @@ test("manual resolution is reversible, scoped to a recorded finding and distinct
   assert.equal(buildFindingLifecycle([source], [{ ...manual, findingId: "wrong" }]).summary.open, 1);
   assert.equal(buildFindingLifecycle([source], [{ ...manual, ordinal: 2 }]).summary.open, 1);
 });
+
+test("GitHub thread snapshots resolve and reopen exact historical and current findings", () => {
+  const rows = [review("older", 1), review("current", 2)];
+  const closed = buildFindingLifecycle(rows, [], new Set(["3:older:F-critical", "3:current:F-critical"]));
+  assert.equal(closed.summary.resolved, 2);
+  assert.equal(closed.summary.verifiedResolved, 0);
+  assert.equal(closed.statuses.older[0].source, "github_thread");
+  const reopened = buildFindingLifecycle(rows, [], new Set(["4:older:F-critical"]));
+  assert.equal(reopened.statuses.older[0].status, "historical");
+  assert.equal(reopened.statuses.current[0].status, "open");
+});

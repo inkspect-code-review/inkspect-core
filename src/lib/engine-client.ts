@@ -17,7 +17,7 @@ export async function engineRequest(path: string, method: "GET" | "POST", body: 
   const url = new URL(origin);
   if (url.username || url.password || url.search || url.hash || url.pathname !== "/" || (url.protocol !== "https:" && !(url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)))) throw new ReviewError(503, "The review service configuration is invalid.");
   const data = body ? JSON.stringify(body) : "";
-  const response = await fetcher(new URL(path, url), { method, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(path === "/chat/context" || path === "/chat/source" ? 85_000 : path.startsWith("/github/models") || path === "/github/reviews" ? 30_000 : 15_000), headers: { "Content-Type": "application/json", ...signEngineRequest(method, path, data, { ...claims, expires: Math.floor(Date.now() / 1000) + 30 }, secret) }, ...(data ? { body: data } : {}) });
+  const response = await fetcher(new URL(path, url), { method, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(path === "/chat/context" || path === "/chat/source" || path.endsWith("/pull-request") || path.endsWith("/code") ? 85_000 : path.startsWith("/github/models") || path === "/github/reviews" ? 30_000 : 15_000), headers: { "Content-Type": "application/json", ...signEngineRequest(method, path, data, { ...claims, expires: Math.floor(Date.now() / 1000) + 30 }, secret) }, ...(data ? { body: data } : {}) });
   const reader = response.body?.getReader();
   if (!reader) throw new ReviewError(502, "The review service returned an empty response.");
   const chunks: Uint8Array[] = []; let size = 0;

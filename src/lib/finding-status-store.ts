@@ -38,7 +38,23 @@ export async function readFindingLifecycle(target: FindingsTarget, knownWorker?:
     // Older API generations can read automatic status during a rolling migration.
     if ((error as { code?: string }).code !== "42P01") throw error;
   }
-  return buildFindingLifecycle([...current, ...old.filter(row => !known.has(row.id))], manual);
+  let githubResolved = new Set<string>();
+  try {
+    const rows = await pool.query<{ key: string }>(`WITH pulls AS (
+      SELECT number,resolved_threads,continued_threads FROM api_pull_request_workflow
+      WHERE organization_id=$1 AND repository_id=$2 AND connection_id=$3 AND installation_id=$4
+    ), resolved AS (
+      SELECT number,r.key,r.value AS comment FROM pulls CROSS JOIN LATERAL jsonb_each_text(resolved_threads) r
+    )
+    SELECT number || ':' || key AS key FROM resolved
+    UNION ALL SELECT p.number || ':' || a.key FROM pulls p CROSS JOIN LATERAL jsonb_each_text(p.continued_threads) a
+      JOIN resolved r ON r.number=p.number AND r.comment=a.value`,
+      [worker.organization_id, worker.repository_id, worker.connection_id, String(worker.installation_id)]);
+    githubResolved = new Set(rows.rows.map(row => row.key));
+  } catch (error) {
+    if (!["42P01","42703"].includes((error as {code?:string}).code ?? "")) throw error;
+  }
+  return buildFindingLifecycle([...current, ...old.filter(row => !known.has(row.id))], manual, githubResolved);
 }
 
 export async function setManualFindingResolution(target: FindingsTarget, input: { jobId: string; ordinal: number; findingId: string; resolved: boolean }) {

@@ -41,6 +41,7 @@ export const workspacePlugin = () => ({
       createdAt: { type: "date", required: true },
     } },
     knowledgeDocument: { fields: {
+      alwaysInclude: { type: "boolean", required: false, defaultValue: false },
       organizationId: { type: "string", required: true, index: true, references: { model: "organization", field: "id", onDelete: "cascade" } },
       createdBy: { type: "string", required: true },
       title: { type: "string", required: true },

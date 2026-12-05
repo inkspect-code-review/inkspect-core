@@ -15,6 +15,17 @@ export function reviewsWithFindingSummaries(rows: ReviewJob[], lifecycle: Findin
   });
 }
 
+export const reviewHistoryPageSize = 20;
+
+export function reviewHistoryCursor(value: string | null) {
+  if (value === null) return null;
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)~(J-[a-f0-9]{32})$/.exec(value);
+  if (!match || !Number.isFinite(Date.parse(match[1])) || new Date(match[1]).toISOString() !== match[1]) {
+    throw new Error("Invalid review history cursor.");
+  }
+  return { createdAt: match[1], id: match[2] };
+}
+
 // Never rely on the worker's response order. Invalid legacy timestamps go last.
 export function newestReviews(rows: ReviewJob[]) {
   const timestamp = (row: ReviewJob) => {

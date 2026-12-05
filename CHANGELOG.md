@@ -6,6 +6,16 @@ as appropriate. The package's `0.1.0` version is not a claim of a tagged release
 
 ## Unreleased
 
+- 2026-12-05 — Read GitHub thread resolutions for current and historical findings, including reopened conversations.
+
+- 2026-12-02 — Store document-level inclusion preferences for workspace pull request reviews.
+
+- 2026-12-02 — Include line comments from GitHub in pull request previews.
+
+- 2026-11-28 — Expose scoped pull request metadata and immutable review comparisons.
+
+- 2026-11-28 — Page workspace review history across repositories using a stable timestamp and job ID cursor.
+
 - 2026-11-27 — Allow a workspace chat catalog to supply additional repository scopes and read their citations.
 
 - 2026-11-27 — Share findings filters and pagination across review sources and accept UUID review cursors.
